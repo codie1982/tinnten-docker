@@ -24,7 +24,7 @@ class IsolationTests(TestCase):
 class LabTests(TestCase):
     def test_closed_inventory(self):
         import lab
-        for key in ("tinnten-cron", "assistant-task-worker", "campaign-email-worker", "tinnten-server"):
+        for key in ("tinnten-cron", "assistant-task-worker", "campaign-email-worker", "subscription-worker"):
             with self.assertRaises(lab.Mismatch):
                 lab.name_for(key)
         self.assertTrue(all(lab.image_for(k).startswith("sha256:") for k in lab.MEMORY))
@@ -56,3 +56,16 @@ class LabTests(TestCase):
                 c["Mounts"] = [{"Type": kind}]
                 with self.assertRaises(lab.Mismatch):
                     lab.verify_container("mongo", {"owner": "mine"})
+
+    def test_api_without_legacy_env(self):
+        from api import settings
+        state = {k: "fake" for k in ["api","redis","rabbitmq","storage","client"]}
+        env = settings(state)
+        self.assertTrue(i.check_uri(env["MONGO_URI"], "tinnten-test"))
+        self.assertEqual(env["KEYCLOAK_ISSUER"], "http://auth.tinnten.localhost:18080/realms/tinnten-realm")
+        for key in ("CODING_PERSISTENT_CONFIG_FILE", "CODING_WORKER_SECRET", "STRIPE_SECRET_KEY"):
+            self.assertNotIn(key, env)
+        for key in ("DISABLE_AUTO_CAMPAIGN_WORKER", "DISABLE_AUTO_CAMPAIGN_DISPATCHER"):
+            self.assertEqual(env[key], "true")
+        self.assertEqual(env["SMTP_HOST"], "mailpit")
+        self.assertEqual(env["AMAZON_MAIL_HOST"], "mailpit")

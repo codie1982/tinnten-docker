@@ -19,6 +19,8 @@ MONGO_IMAGE = "sha256:c20972d6afe30795beeb37beefeabca3a85f51d828cc2b9c21bc14c8bf
 MODE = "com.docker.network.bridge.gateway_mode_ipv4"
 MEMORY = {"mongo": 1536, "redis": 160, "rabbitmq": 640, "postgres": 384, "mailpit": 128,
           "storage": 512, "elasticsearch": 1536, "keycloak": 1152}
+CORE = tuple(MEMORY)
+MEMORY["tinnten-server"] = 2048
 TMP = {"mongo": {"/data/db": 768, "/data/configdb": 16, "/run/key": 1},
        "redis": {"/data": 48}, "postgres": {"/var/lib/postgresql/data": 192},
        "rabbitmq": {"/var/lib/rabbitmq": 128}, "storage": {"/data": 192},
@@ -53,6 +55,10 @@ def verify_network(state):
             and net["Options"].get(MODE) == "isolated", "unsafe network")
     allowed = {name_for(k) for k in MEMORY}
     require(all(c["Name"] in allowed for c in net["Containers"].values()), "unknown peer")
+    for cid, peer in net["Containers"].items():
+        record = inspect("container", cid)
+        require(record["Config"]["Labels"].get(LABEL) == state["owner"] and
+                set(record["NetworkSettings"]["Networks"]) == {NET}, "foreign or bridged peer")
     return net
 
 
@@ -225,7 +231,7 @@ def derive(state, purpose):
 
 def probe(state):
     verify_db(state)
-    for key in MEMORY:
+    for key in CORE:
         verify_container(key, state)
     js = Path(__file__).with_name("probe.cjs").read_text()
     proc = subprocess.run(["docker", "run", "--rm", "-i", "--pull=never", "--network", NET,
@@ -264,7 +270,7 @@ if __name__ == "__main__":
         else:
             current = load()
             verify_db(current)
-            for key in MEMORY:
+            for key in CORE:
                 verify_container(key, current)
             print("All core containers running on isolated network")
     except Mismatch as exc:
