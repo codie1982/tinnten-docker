@@ -1,0 +1,82 @@
+{
+  "layers": {
+    "base": {
+      "files": 1,
+      "order": "76543611dccc2cd0832fc6eb344b9cbfb3d6dc00aa7babae7409f07d62ddf24a",
+      "contents": "eca27da3afdaab7a78ad65561b1e17b817518fec9cd10230b6133e74c6dbe488"
+    },
+    "api": {
+      "files": 25,
+      "order": "621eaefb310f8cd7bf13dfc1218480dde6bd83a4f59272b286e365c8180e2a3f",
+      "contents": "a7a46751a2f9fda1535d32dc9c4bb1a5f34e889033d903fa8f379c9322d7cf23"
+    },
+    "memory": {
+      "files": 7,
+      "order": "2232734d3355bade9fa4f8978fe3a1f7632c4e8038c71e7d2d463573afc0fd9c",
+      "contents": "e13c50e58cec5cbffc51c816c5a68c4ccc792c2957ad5f8cc06925117d7632a1"
+    },
+    "shared": {
+      "files": 3,
+      "order": "0f956cd1983b04dd3a8bbe62dbd76edcabc979b780fa2b14a66540668352460d",
+      "contents": "5672a7535c8c5b534cb91d3a7a4aa6ae12f61dfd4c4f0247e0a93edf33025ca5"
+    }
+  },
+  "services": {
+    "postgres": {
+      "layers": "base",
+      "image": "sha256:24cae11bc708f664274a68c085f2359a805ecfae2cd031199f4ebfaffe81bb10"
+    },
+    "redis": {
+      "layers": "base",
+      "image": "sha256:32a176ccc7b470910cf9ac20b11598d9c940c044e11b731a705f8ad166b023ac"
+    },
+    "rabbitmq": {
+      "layers": "base",
+      "image": "sha256:d8584cd37af19bd0d6dc0294768383472bbd76e32112c0555d880fa79773134f"
+    },
+    "elasticsearch": {
+      "layers": "base",
+      "image": "sha256:6ec1955d99e98bd534c516145b4058bf3b6f861f3b3673a7bf42c18c13710951"
+    },
+    "storage": {
+      "layers": "base",
+      "image": "sha256:2f80060ad36f333b50604e9b876ea7cfa884f84b388ff911bf84c06024992211"
+    },
+    "mailpit": {
+      "layers": "base",
+      "image": "sha256:ea87bd5189a76730c1c706b71aed24eec8a3a736c2727db5704e5a6a16f7efc9"
+    },
+    "keycloak": {
+      "layers": "base",
+      "image": "sha256:5eeffc72205fb3b9f254253c32a69a6286cda40b21a473d5216b6b058c327bbd"
+    },
+    "tinnten-server": {
+      "layers": "api",
+      "image": "sha256:797664d2e8e6e291f9d74394ee3543ba69a53523d94c09cf923bd750095cd2c2"
+    },
+    "conversation-v20-memory-worker": {
+      "layers": "memory",
+      "image": "sha256:863a482cf2b45e2e9d464905b4080ee673e3d87d756e39fd92d0cf60608c283b"
+    },
+    "conversation-v20-outbox-worker": {
+      "layers": "api",
+      "image": "sha256:797664d2e8e6e291f9d74394ee3543ba69a53523d94c09cf923bd750095cd2c2"
+    },
+    "tinnten-cron": {
+      "layers": "shared",
+      "image": "sha256:45d85584abf31b0573d7662170d904373a4f3a062ec7e730a65c4f2083022dd5"
+    },
+    "tinnten-mpc-control-api": {
+      "layers": "shared",
+      "image": "sha256:afea0874c19fb2ec0cc99c667a55625d3509c366fe0e2efd6960a0591cfa1f7f"
+    },
+    "tinnten-mpc-runtime": {
+      "layers": "shared",
+      "image": "sha256:afea0874c19fb2ec0cc99c667a55625d3509c366fe0e2efd6960a0591cfa1f7f"
+    },
+    "tinnten-mcp-web": {
+      "layers": "shared",
+      "image": "sha256:16630ddab2d72952547798640f376f1b26f99dfda0e7780622b5b53d47b577e9"
+    }
+  }
+}
