@@ -122,3 +122,19 @@ durdurun. Veri servislerini, volume'ları ve eski Compose projesini koruyun.
 Erişim katmanı API kimliğini başlangıçta sabitler. API yeniden oluşturulursa
 erişim katmanını yeniden doğrulayın. Sunucu veya veri servislerinin yeniden
 başlatılmasıyla kalıcılık testi bu geçici profilde kapsam dışıdır.
+
+### V20 zamanlanmış görev kabulü
+
+Yalnız izole test sunucusunda, boş bir geçici dizinde çalıştırın. Doğrulanmış
+Git arşivlerinden bu deponun `test-stack/` dizinini, API deposunu `server/`
+ve cron deposunu `cron/` altına çıkarın. Bağımlılık dizinlerini ve ortam
+dosyalarını taşımayın. `python3 -B test-stack/tasks.py` mevcut laboratuvarı
+doğrular, her çalıştırmada ayrı bir dahili ağ, geçici Keycloak, Mongo ve
+Redis oluşturur. Host portu veya kalıcı veri dizini kullanmaz.
+
+Yalnız iki yeni görev kimliği tüketilir. Cron profilinin giriş noktası
+`tests/managedTaskProfile.mjs` dosyasıdır. Genel cron başlangıcı, abonelikler,
+kampanyalar ve kodlama kapalı kalır. Kullanıcı bağlamı ve model yanıtı
+test verisinden gelir. Servis kimliği, HTTP teslimi ve sonuç bildirimi
+gerçek servis kodunu kullanır. Normal API ve sohbet tüketicilerinin görev
+ayarları değişmez. Başarı ve hata yolları yalnız bu çalıştırmanın kaynaklarını kaldırır.
