@@ -19,6 +19,7 @@ def run():
         verify_container(worker, state)
     before = set(verify_network(state)["Containers"])
     require(Path("server/tests/integration/assistant-tasks/scheduledChain.remote.mjs").is_file()
+            and Path("server/workflow-engine/src/engine/WorkflowEngine.js").is_file()
             and Path("cron/tests/managedTaskProfile.mjs").is_file(), "expected exported server and cron sources")
     available = int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines()
                          if line.startswith("MemAvailable:")))

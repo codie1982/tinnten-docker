@@ -127,7 +127,10 @@ başlatılmasıyla kalıcılık testi bu geçici profilde kapsam dışıdır.
 
 Yalnız izole test sunucusunda, boş bir geçici dizinde çalıştırın. Doğrulanmış
 Git arşivlerinden bu deponun `test-stack/` dizinini, API deposunu `server/`
-ve cron deposunu `cron/` altına çıkarın. Bağımlılık dizinlerini ve ortam
+ve cron deposunu `cron/` altına çıkarın. API için `src`, `contracts`,
+`workflow-engine/src`, `workflow-engine/package.json`, `package.json` ve
+`tests/integration/assistant-tasks` gereklidir. Cron için `config`, `controller`,
+`helpers`, `middleware`, `models`, `services`, `workers`, `tests` ve `package.json` kullanın. Bağımlılık dizinlerini ve ortam
 dosyalarını taşımayın. `python3 -B test-stack/tasks.py` mevcut laboratuvarı
 doğrular, her çalıştırmada ayrı bir dahili ağ, geçici Keycloak, Mongo ve
 Redis oluşturur. Host portu veya kalıcı veri dizini kullanmaz.
