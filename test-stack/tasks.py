@@ -113,22 +113,24 @@ print("USERS_READY");
                 raise SystemExit("temporary auth exited")
             time.sleep(1)
         require(ready == "200", "temporary issuer offline")
-        call("exec", "-i", app, "node", "-e", """
+        time.sleep(5)  # Admin creation can lag discovery on a cold start.
+        outcome = call("exec", "--env", "FIXTURE_PASSWORD", app, "node", "-e", """
 const base = process.env.KEYCLOAK_BASE_URL;
 (async () => {
   const login = await fetch(base + "/realms/master/protocol/openid-connect/token", {
     method: "POST", body: new URLSearchParams({grant_type:"password",client_id:"admin-cli",
-      username:"fixture",password:require("fs").readFileSync(0, "utf8")})});
-  if(!login.ok) process.exit(1);
+      username:"fixture",password:process.env.FIXTURE_PASSWORD})});
+  if(!login.ok) return console.log("login", login.status, (await login.json()).error);
   const token = (await login.json()).access_token;
   const created = await fetch(base + "/admin/realms", {method:"POST",
     headers:{Authorization:"Bearer " + token, "Content-Type":"application/json"},
     body:JSON.stringify({realm:"tinnten-realm",enabled:true,sslRequired:"none",
       clients:[{clientId:"task-fixture",secret:process.env.SERVICES_CLIENT_SECRET,enabled:true,
         publicClient:false,standardFlowEnabled:false,serviceAccountsEnabled:true}]})});
-  if(created.status !== 201) process.exit(2);
-})();
-""", data=admin)
+  console.log("realm", created.status);
+})().catch(err => console.log("bootstrap", err.name, err.cause?.code));
+""", env={"FIXTURE_PASSWORD": admin})
+        require(outcome == "realm 201", "temporary auth bootstrap " + outcome[:70])
         print("PASS temporary Keycloak realm created", flush=True)
         for directory, args in [("cron", ["--test", "tests/managedAssistantTasks.test.js"]),
                                 ("server", ["tests/integration/assistant-tasks/scheduledChain.remote.mjs"])]:
