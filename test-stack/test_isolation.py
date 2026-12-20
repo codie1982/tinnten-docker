@@ -88,3 +88,18 @@ class LabTests(TestCase):
         self.assertEqual(set(access.TARGETS), {15001, 18080, 18025, 18095, 19000})
         self.assertEqual({host for host, _ in access.TARGETS.values()},
                          {"127.0.0.1", "keycloak", "mailpit", "mcp-web", "storage"})
+
+    def test_chat_cannot_inherit_scheduler_or_directory_access(self):
+        import chat
+        s = {k: "fake" for k in ["api","redis","rabbitmq","storage","client"]}
+        self.assertEqual(set(chat.WORKERS), set(chat.PLAN["groups"]["v20-chat"]))
+        with self.assertRaises(chat.Mismatch):
+            chat.worker_settings(s, "assistant-task-worker")
+        for worker in chat.WORKERS:
+            env = chat.worker_settings(s, worker)
+            self.assertNotIn("ADMIN_PASSWORD", env)
+            self.assertNotIn("MCP_RUNTIME_SERVICE_TOKEN", env)
+            self.assertEqual(env["ASSISTANT_TASKS_WORKER_ENABLED"], "false")
+            self.assertEqual(env["CODING_TASKS_ENABLED"], "false")
+            if worker == "conversation-v20-memory-worker":
+                self.assertEqual(env["V20_RUNTIME_JOB_TYPES"].split(","), chat.PLAN["memory_jobs"])

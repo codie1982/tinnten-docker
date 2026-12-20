@@ -25,6 +25,7 @@ MEMORY = {"mongo": 1536, "redis": 160, "rabbitmq": 640, "postgres": 384, "mailpi
 CORE = tuple(MEMORY)
 MEMORY.update({"tinnten-server": 2048, "api": 2048, "tinnten-mpc-control-api": 512,
                "tinnten-mpc-runtime": 512, "tinnten-mcp-web": 128})
+MEMORY.update({name: 768 for name in PLAN["groups"]["v20-chat"]})
 ALIASES = {"keycloak": "auth.tinnten.localhost", "tinnten-mpc-control-api": "control-api",
            "tinnten-mpc-runtime": "mcp-runtime", "tinnten-mcp-web": "mcp-web"}
 TMP = {"mongo": {"/data/db": 768, "/data/configdb": 16, "/run/key": 1},
@@ -53,7 +54,7 @@ def name_for(key):
 def image_for(key):
     if key in PLAN["groups"]["mcp"]:
         return MCP_WEB if key == "tinnten-mcp-web" else MCP_APP
-    if key == "api":
+    if key in ("api", "conversation-v20-turn-worker"):
         key = "tinnten-server"
     return MONGO_IMAGE if key == "mongo" else LOCK["services"][key]["image"]
 
