@@ -1,6 +1,7 @@
 """Clean-room test services. No legacy volumes, credentials, or published ports."""
 import argparse
 import json
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -218,6 +219,24 @@ def core(state):
            ("start-dev",))
 
 
+def derive(state, purpose):
+    return hashlib.sha256((state["client"] + ":" + purpose).encode()).hexdigest()
+
+
+def probe(state):
+    verify_db(state)
+    for key in MEMORY:
+        verify_container(key, state)
+    js = Path(__file__).with_name("probe.cjs").read_text()
+    proc = subprocess.run(["docker", "run", "--rm", "-i", "--pull=never", "--network", NET,
+                           "--cap-drop=ALL", "--read-only", "--memory=256m", "--cpus=0.5",
+                           "--entrypoint", "node", image_for("tinnten-server"), "-e", js],
+                          input=json.dumps({"admin": state["keycloak"], "client": state["client"],
+                                            "password": derive(state, "test-login")}),
+                          text=True, timeout=60)
+    require(proc.returncode == 0, "probe failed")
+
+
 def load():
     require(STATE.stat().st_uid == 0 and STATE.stat().st_mode & 0o077 == 0 and
             not STATE.is_symlink(), "invalid runtime directory")
@@ -226,7 +245,7 @@ def load():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("init", "resume", "core", "check"))
+    parser.add_argument("action", choices=("init", "resume", "core", "check", "probe"))
     action = parser.parse_args().action
     try:
         if action == "init":
@@ -238,6 +257,8 @@ if __name__ == "__main__":
             current = load()
             bootstrap(current)
             verify_db(current)
+        elif action == "probe":
+            probe(load())
         elif action == "core":
             core(load())
         else:
