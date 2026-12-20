@@ -46,8 +46,28 @@ def inspect(kind, name):
     return record
 
 
-def name_for(key):
+def fresh_credentials():
+    return {key: secrets.token_hex(24) for key in
+            ["owner", "root", *DATABASES, "redis", "rabbitmq", "postgres", "storage", "keycloak", "client"]}
+
+
+class Rehearsal(dict):
+    """A disposable identity constructed in memory, never loaded from the active lab."""
+
+    def __init__(self):
+        super().__init__(fresh_credentials())
+        self.prefix = "tinnten-replay-" + secrets.token_hex(10)
+        self.created = {}
+
+
+def network_for(state):
+    return state.prefix + "-net" if isinstance(state, Rehearsal) else NET
+
+
+def name_for(key, state=None):
     require(key in MEMORY, "service not allowed")
+    if isinstance(state, Rehearsal):
+        return state.prefix + "-" + key
     return MONGO if key == "mongo" else "tinnten-isolated-test-" + key
 
 
@@ -60,32 +80,34 @@ def image_for(key):
 
 
 def verify_network(state):
-    net = inspect("network", NET)
-    require(net["Name"] == NET and net["Labels"].get(LABEL) == state["owner"]
+    network = network_for(state)
+    net = inspect("network", network)
+    require(net["Name"] == network and net["Labels"].get(LABEL) == state["owner"]
             and net["Driver"] == "bridge" and net["Internal"] and not net["EnableIPv6"]
             and net["Options"].get(MODE) == "isolated", "unsafe network")
-    allowed = {name_for(k) for k in MEMORY}
+    allowed = {name_for(k, state) for k in MEMORY}
     require(all(c["Name"] in allowed for c in net["Containers"].values()), "unknown peer")
     ids = list(net["Containers"])
     records = json.loads(call("inspect", "--type", "container", *ids)) if ids else []
-    by_name = {"/" + name_for(k): k for k in MEMORY}
+    by_name = {"/" + name_for(k, state): k for k in MEMORY}
     for record in records:
         key = by_name.get(record["Name"])
         require(key and record["Image"] == image_for(key) and not record["HostConfig"]["Privileged"]
                 and not record["HostConfig"].get("PortBindings") and not record["HostConfig"].get("Binds")
                 and all(m["Type"] == "tmpfs" for m in record["Mounts"]), "unexpected peer configuration")
         require(record["Config"]["Labels"].get(LABEL) == state["owner"] and
-                set(record["NetworkSettings"]["Networks"]) == {NET}, "foreign or bridged peer")
+                set(record["NetworkSettings"]["Networks"]) == {network}, "foreign or bridged peer")
     return net
 
 
 def verify_container(key, state, running=True):
-    c = inspect("container", name_for(key))
+    network = network_for(state)
+    c = inspect("container", name_for(key, state))
     host = c["HostConfig"]
-    require(c["Name"] == "/" + name_for(key) and c["Config"]["Labels"].get(LABEL) == state["owner"]
+    require(c["Name"] == "/" + name_for(key, state) and c["Config"]["Labels"].get(LABEL) == state["owner"]
             and c["Image"] == image_for(key) and not host["Privileged"]
-            and not host.get("PortBindings") and host["NetworkMode"] == NET
-            and set(c["NetworkSettings"]["Networks"]) == {NET}
+            and not host.get("PortBindings") and host["NetworkMode"] == network
+            and set(c["NetworkSettings"]["Networks"]) == {network}
             and not host.get("Binds") and all(m["Type"] == "tmpfs" for m in c["Mounts"])
             and set(host.get("Tmpfs") or {}) == set(TMP.get(key, {}))
             and host["RestartPolicy"]["Name"] == "no", key + " containment failed")
@@ -95,16 +117,20 @@ def verify_container(key, state, running=True):
 
 def create(key, state, env, cmd=(), entry=None):
     verify_network(state)
-    name = name_for(key)
+    name = name_for(key, state)
     if key in PLAN["groups"]["mcp"]:
         image = inspect("image", image_for(key))
         require(image["Config"]["Labels"].get("org.opencontainers.image.revision") == MCP_REVISION,
                 "MCP image revision mismatch")
-    args = ["create", "--pull=never", "--name", name, "--hostname", key, "--network", NET,
+    args = ["create", "--pull=never", "--name", name, "--hostname", key, "--network", network_for(state),
             "--network-alias", key, "--label", LABEL + "=" + state["owner"],
             "--restart=no", "--memory", str(MEMORY[key]) + "m", "--cpus", "1",
             "--pids-limit", "384", "--security-opt", "no-new-privileges",
             "--log-opt", "max-size=4m", "--log-opt", "max-file=2"]
+    if isinstance(state, Rehearsal):
+        args.extend(["--memory-swap", str(MEMORY[key]) + "m"])
+        if key == "mongo":
+            args.extend(["--network-alias", MONGO])
     if key in ALIASES:
         args.extend(["--network-alias", ALIASES[key]])
     for path, size in TMP.get(key, {}).items():
@@ -114,6 +140,8 @@ def create(key, state, env, cmd=(), entry=None):
     if entry:
         args.extend(["--entrypoint", entry])
     cid = call(*args, image_for(key), *cmd, env=env)
+    if isinstance(state, Rehearsal):
+        state.created[key] = cid
     record = verify_container(key, state, running=False)
     require(cid == record["Id"] and record["State"]["Status"] == "created", "creation mismatch")
     call("start", cid)
@@ -132,12 +160,15 @@ def initialize():
     require(available > 12 * 1024 * 1024, "low memory")
     os.umask(0o077)
     STATE.mkdir(mode=0o700)
-    state = {k: secrets.token_hex(24) for k in
-             ["owner", "root", *DATABASES, "redis", "rabbitmq", "postgres", "storage", "keycloak", "client"]}
+    state = fresh_credentials()
     with (STATE / "private.json").open("x") as f:
         json.dump(state, f)
     call("network", "create", "--internal", "--driver", "bridge", "--opt", MODE + "=isolated",
          "--label", LABEL + "=" + state["owner"], NET)
+    return start_mongo(state)
+
+
+def start_mongo(state):
     create("mongo", state, {}, ("-ec", """
 umask 077
 openssl rand -base64 48 > /run/key/rs
@@ -151,7 +182,7 @@ def mongo(state, js):
     # Input only over stdin. Never print shell output, URIs or credentials.
     net = verify_network(state)
     target = verify_container("mongo", state)
-    require(not network_issues(net, target), "not a dedicated ephemeral instance")
+    require(not network_issues(net, target, expected_name=name_for("mongo", state)), "not a dedicated ephemeral instance")
     result = subprocess.run(["docker", "exec", "-i", target["Id"], "mongosh",
                              "--quiet", "--nodb", "--file", "/dev/stdin"],
                             input=js + '\nprint("LAB_OK")\n', capture_output=True, text=True, timeout=60)
@@ -200,7 +231,7 @@ if (!ok) {
 def verify_db(state):
     net = verify_network(state)
     target = verify_container("mongo", state)
-    require(not network_issues(net, target), "database network mismatch")
+    require(not network_issues(net, target, expected_name=name_for("mongo", state)), "database network mismatch")
     for role, db in DATABASES.items():
         uri = f"mongodb://{role}:{state[role]}@{MONGO}:27017/{db}?authSource={db}&replicaSet=testRs"
         mongo(state, "const d = new Mongo(" + json.dumps(uri) + ").getDB(" + json.dumps(db) + ");" + """
@@ -255,7 +286,7 @@ def probe(state):
     for key in CORE:
         verify_container(key, state)
     js = Path(__file__).with_name("probe.cjs").read_text()
-    proc = subprocess.run(["docker", "run", "--rm", "-i", "--pull=never", "--network", NET,
+    proc = subprocess.run(["docker", "run", "--rm", "-i", "--pull=never", "--network", network_for(state),
                            "--cap-drop=ALL", "--read-only", "--memory=256m", "--cpus=0.5",
                            "--entrypoint", "node", image_for("tinnten-server"), "-e", js],
                           input=json.dumps({"admin": state["keycloak"], "client": state["client"],

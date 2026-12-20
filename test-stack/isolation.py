@@ -6,14 +6,14 @@ MONGO = "tinnten-mongodb-public"
 DATABASES = {"api": "tinnten-test", "cron": "tinnten-cron-test", "mcp": "tinnten-mcp-test"}
 
 
-def network_issues(network, target):
+def network_issues(network, target, *, expected_name=MONGO):
     issues = []
     if not network.get("Internal"):
         issues.append("external routes enabled")
     if not target:
         issues.append("dedicated MongoDB missing")
         return issues
-    if target["Name"] != "/" + MONGO or set(target["NetworkSettings"]["Networks"]) != {network["Name"]}:
+    if target["Name"] != "/" + expected_name or set(target["NetworkSettings"]["Networks"]) != {network["Name"]}:
         issues.append("MongoDB identity/network mismatch")
     if target["HostConfig"].get("PortBindings"):
         issues.append("published MongoDB port")

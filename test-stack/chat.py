@@ -50,7 +50,10 @@ const {MongoClient} = require("mongoose").mongo;
 
 
 def run(start):
-    s = load()
+    run_with_state(load(), start)
+
+
+def run_with_state(s, start):
     verify_db(s)
     api = verify_api(s)
     if start:
