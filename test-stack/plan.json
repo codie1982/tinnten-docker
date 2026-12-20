@@ -1,0 +1,27 @@
+{
+  "project": "tinnten-test",
+  "network": "tinnten-test-net",
+  "groups": {
+    "core": ["redis", "rabbitmq", "elasticsearch", "storage", "mailpit", "keycloak"],
+    "api": ["tinnten-server"],
+    "v20-chat": ["conversation-v20-turn-worker", "conversation-v20-memory-worker", "conversation-v20-outbox-worker"],
+    "v20-tasks": ["assistant-task-worker", "tinnten-cron"],
+    "mcp": ["tinnten-mpc-control-api", "tinnten-mpc-runtime", "tinnten-mcp-web"]
+  },
+  "deferred": {
+    "assistant-task-worker": "Isolate pending tasks before enabling the worker",
+    "tinnten-cron": "Require a scheduler restricted to test jobs"
+  },
+  "server_environment": {
+    "DISABLE_AUTO_CAMPAIGN_WORKER": "true",
+    "DISABLE_AUTO_CAMPAIGN_DISPATCHER": "true",
+    "DISABLE_VIDEO_ATELIER_WORKER": "true",
+    "CODING_TASKS_ENABLED": "false",
+    "CODING_PROJECTS_ENABLED": "false",
+    "CODING_PERSISTENT_ENABLED": "false",
+    "ASSISTANT_TASKS_V20_ENABLED": "false",
+    "ASSISTANT_TASKS_WORKER_ENABLED": "false"
+  },
+  "memory_jobs": ["memory.extract.requested", "memory.summary.requested", "conversation.index.requested", "conversation.index.remove"],
+  "issuer": "http://auth.tinnten.localhost:18080/realms/tinnten-realm"
+}
