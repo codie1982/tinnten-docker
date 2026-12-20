@@ -128,6 +128,9 @@ def mongo(state, js):
                              "--quiet", "--nodb", "--file", "/dev/stdin"],
                             input=js + '\nprint("LAB_OK")\n', capture_output=True, text=True, timeout=60)
     if result.returncode:
+        import re
+        print("step", re.findall(r"^STEP_[A-Z]+$", result.stdout, re.M)[-1:],
+              "error", re.findall(r"^(?:Mongo|Type|Reference|Syntax)[A-Za-z]*Error", result.stderr, re.M)[:1])
         for marker in ("not defined", "Authentication failed", "not authorized",
                        "not a function", "ECONNREFUSED", "not primary", "already exists",
                        "SyntaxError", "AssertionError", "timed out", "ENOTFOUND"):
@@ -138,21 +141,29 @@ def mongo(state, js):
     require(output.endswith("LAB_OK"), "MongoDB verification failed")
 
 
-def bootstrap(state):
+def bootstrap(state, initiate=False):
     verify_container("mongo", state)
     start = 'const a = new Mongo("mongodb://127.0.0.1:27017/?directConnection=true").getDB("admin");\n'
-    setup = start + """
+    setup = start
+    if initiate:
+        setup += """
 const init = a.runCommand({replSetInitiate:{_id:"testRs",members:[{_id:0,host:"tinnten-mongodb-public:27017"}]}});
 if (!init.ok && ![23,13].includes(init.code)) throw Error("replSet unavailable");
+"""
+    setup += """
+print("STEP_PRIMARY");
 for(let i=0;i<60 && !a.hello().isWritablePrimary;i++) sleep(500);
 const pwd=ROOT_PASSWORD;
+print("STEP_AUTH");
 let ok=false;
 try {ok=!!a.auth("labAdmin",pwd).ok;} catch {}
 if (!ok) {
+    print("STEP_CREATE");
     a.createUser({user:"labAdmin",pwd,roles:["root"]});
     a.auth("labAdmin",pwd);
 }
 """.replace("ROOT_PASSWORD", json.dumps(state["root"]))
+    setup += 'print("STEP_ROLES");\n'
     for role, db in DATABASES.items():
         setup += f'if(!a.getSiblingDB("{db}").getUser("{role}")) a.getSiblingDB("{db}").createUser({{user:"{role}",pwd:"{state[role]}",roles:["readWrite"]}});\n'
     mongo(state, setup)
@@ -165,11 +176,13 @@ def verify_db(state):
     for role, db in DATABASES.items():
         uri = f"mongodb://{role}:{state[role]}@{MONGO}:27017/{db}?authSource={db}&replicaSet=testRs"
         mongo(state, "const d = new Mongo(" + json.dumps(uri) + ").getDB(" + json.dumps(db) + ");" + """
+print("STEP_READ");
 const roles = d.runCommand({connectionStatus:1}).authInfo.authenticatedUserRoles;
 assert.eq(roles.length, 1);
 assert.eq(roles[0].role,"readWrite");
 assert.eq(roles[0].db,d.getName());
 assert.eq(d.hello().setName,"testRs");
+print("STEP_TX");
 const session = d.getMongo().startSession();
 session.startTransaction();
 const probe=session.getDatabase(d.getName()).getCollection("__isolation_probe");
@@ -218,7 +231,7 @@ if __name__ == "__main__":
         if action == "init":
             current = initialize()
             time.sleep(3)
-            bootstrap(current)
+            bootstrap(current, initiate=True)
             verify_db(current)
         elif action == "resume":
             current = load()
