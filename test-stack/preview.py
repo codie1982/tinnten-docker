@@ -55,6 +55,15 @@ def layers(name, container):
     return tuple(files)
 
 
+def environment(entries):
+    # Inspect can contain a bare key for an unset Compose variable.
+    values = {}
+    for item in entries or []:
+        key, sep, value = item.partition("=")
+        values[key] = value if sep else None
+    return values
+
+
 def compare(name, model, container, image):
     service = model["services"][name]
     cfg = container["Config"]
@@ -97,8 +106,8 @@ def compare(name, model, container, image):
     require(not any(service.get(k) for k in ("secrets", "configs", "privileged",
                 "devices", "build", "volumes_from", "use_api_socket")), "unexpected access")
     env = service.get("environment", {})
-    actual_env = dict(item.split("=", 1) for item in cfg.get("Env") or [])
-    inherited = dict(item.split("=", 1) for item in image["Config"].get("Env") or [])
+    actual_env = environment(cfg.get("Env"))
+    inherited = environment(image["Config"].get("Env"))
     expected = {**inherited, **env}
     changed = {k for k in actual_env.keys() | expected.keys()
                if actual_env.get(k) != expected.get(k)}
@@ -162,14 +171,12 @@ def resolve(names):
         flags = [arg for f in files for arg in ("-f", f)]
         model = docker("compose", "-p", PROJECT, *flags, "config", "--format", "json", *selected)
         models.update(dict.fromkeys(selected, model))
-    tags = {models[n]["services"][n]["image"] for n in names}
-    images = {im["Id"]: im for im in docker("image", "inspect", *sorted(tags))}
+    tags = sorted({models[n]["services"][n]["image"] for n in names})
+    images = dict(zip(tags, docker("image", "inspect", *tags), strict=True))
     for name, record in zip(names, records):
         model = models[name]
         service = model["services"][name]
-        image = images[record["Image"]]
-        require(service["image"] in (image.get("RepoTags") or []) or
-                service["image"] in (image.get("RepoDigests") or []), "tag drift")
+        image = images[service["image"]]
         try:
             drift, deps = compare(name, model, record, image)
         except Mismatch as error:

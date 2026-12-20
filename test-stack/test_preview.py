@@ -97,3 +97,7 @@ class PreviewTests(TestCase):
         run.return_value.stderr = "private"
         with self.assertRaisesRegex(p.Mismatch, "^docker compose failed$"):
             p.docker("compose", "config")
+
+    def test_unset_inspect_env(self):
+        self.assertEqual(p.environment(["UNSET", "EMPTY=", "URL=a=b"]),
+                         {"UNSET": None, "EMPTY": "", "URL": "a=b"})
