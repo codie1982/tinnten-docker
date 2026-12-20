@@ -1,0 +1,34 @@
+# Additive preview stack. No legacy service names, queues, volumes or ports are changed.
+# MAIL_IMAGE must be an immutable image digest built from the committed extraction.
+x-mail: &mail
+  image: ${MAIL_IMAGE:?Set reviewed image digest}
+  restart: unless-stopped
+  read_only: true
+  init: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  tmpfs: [/tmp:size=32m,mode=1777]
+  environment:
+    MAIL_CONFIG_FILE: /run/secrets/mail-config.json
+    MAIL_DELIVERY_ENABLED: 'false'
+    MAIL_CAMPAIGNS_ENABLED: 'false'
+    SOURCE_COMMIT: ${SOURCE_COMMIT:?Set reviewed commit}
+  volumes:
+    - ${MAIL_CONFIG_PATH:?Set protected configuration}:/run/secrets/mail-config.json:ro
+    - ${MAIL_TEMPLATE_PATH:?Set domain template root}:/data/templates:ro
+  networks: [mail]
+services:
+  mail-api:
+    <<: *mail
+    command: [node, apps/api/server.js]
+    ports: ['127.0.0.1:${MAIL_API_PORT:-15032}:3030']
+  mail-transactional-worker:
+    <<: *mail
+    command: [node, apps/api/transactional-worker.js]
+  mail-campaign-worker:
+    <<: *mail
+    command: [node, apps/api/campaign-worker.js]
+networks:
+  mail:
+    external: true
+    name: ${MAIL_NETWORK:?Select isolated test or production network}
