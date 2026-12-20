@@ -82,3 +82,9 @@ class LabTests(TestCase):
                 self.assertNotIn("KEYCLOAK_CLIENT_SECRET", env)
             else:
                 self.assertNotIn("TINNTEN_MCP_REGISTRY_TOKEN", env)
+
+    def test_loopback_allowlist(self):
+        import access
+        self.assertEqual(set(access.TARGETS), {15001, 18080, 18025, 18095, 19000})
+        self.assertEqual({host for host, _ in access.TARGETS.values()},
+                         {"127.0.0.1", "keycloak", "mailpit", "mcp-web", "storage"})

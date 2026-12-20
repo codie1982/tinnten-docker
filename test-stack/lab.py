@@ -16,6 +16,9 @@ NET = "tinnten-isolated-test-net"
 LABEL = "tinnten.test.owner"
 STATE = Path("/run/tinnten-isolated-test")
 MONGO_IMAGE = "sha256:c20972d6afe30795beeb37beefeabca3a85f51d828cc2b9c21bc14c8bf480661"
+MCP_REVISION = "c0311a3ef93037765bdc16f499e3eaa2f6c3ed2c"
+MCP_APP = "sha256:485eec1ef5f205ee9895bc3452f325dda9d9f5500ee45a388b36ca35ec99f91d"
+MCP_WEB = "sha256:05a4b37c9e1341e24f9248c1e08ed9be007bc11b63d26e7a8dc3c41b06bd754e"
 MODE = "com.docker.network.bridge.gateway_mode_ipv4"
 MEMORY = {"mongo": 1536, "redis": 160, "rabbitmq": 640, "postgres": 384, "mailpit": 128,
           "storage": 512, "elasticsearch": 1536, "keycloak": 1152}
@@ -48,6 +51,8 @@ def name_for(key):
 
 
 def image_for(key):
+    if key in PLAN["groups"]["mcp"]:
+        return MCP_WEB if key == "tinnten-mcp-web" else MCP_APP
     if key == "api":
         key = "tinnten-server"
     return MONGO_IMAGE if key == "mongo" else LOCK["services"][key]["image"]
@@ -85,6 +90,10 @@ def verify_container(key, state, running=True):
 def create(key, state, env, cmd=(), entry=None):
     verify_network(state)
     name = name_for(key)
+    if key in PLAN["groups"]["mcp"]:
+        image = inspect("image", image_for(key))
+        require(image["Config"]["Labels"].get("org.opencontainers.image.revision") == MCP_REVISION,
+                "MCP image revision mismatch")
     args = ["create", "--pull=never", "--name", name, "--hostname", key, "--network", NET,
             "--network-alias", key, "--label", LABEL + "=" + state["owner"],
             "--restart=no", "--memory", str(MEMORY[key]) + "m", "--cpus", "1",
