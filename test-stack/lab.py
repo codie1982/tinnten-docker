@@ -156,7 +156,7 @@ for(let i=0;i<60 && !a.hello().isWritablePrimary;i++) sleep(500);
 const pwd=ROOT_PASSWORD;
 print("STEP_AUTH");
 let ok=false;
-try {ok=!!a.auth("labAdmin",pwd).ok;} catch {}
+try {const auth=a.auth("labAdmin",pwd); ok=auth===1 || auth.ok===1;} catch {}
 if (!ok) {
     print("STEP_CREATE");
     a.createUser({user:"labAdmin",pwd,roles:["root"]});
@@ -176,21 +176,22 @@ def verify_db(state):
     for role, db in DATABASES.items():
         uri = f"mongodb://{role}:{state[role]}@{MONGO}:27017/{db}?authSource={db}&replicaSet=testRs"
         mongo(state, "const d = new Mongo(" + json.dumps(uri) + ").getDB(" + json.dumps(db) + ");" + """
+function equal(a,b){ if(a!==b) throw Error("AssertionError"); }
 print("STEP_READ");
 const roles = d.runCommand({connectionStatus:1}).authInfo.authenticatedUserRoles;
-assert.eq(roles.length, 1);
-assert.eq(roles[0].role,"readWrite");
-assert.eq(roles[0].db,d.getName());
-assert.eq(d.hello().setName,"testRs");
+equal(roles.length, 1);
+equal(roles[0].role,"readWrite");
+equal(roles[0].db,d.getName());
+equal(d.hello().setName,"testRs");
 print("STEP_TX");
 const session = d.getMongo().startSession();
 session.startTransaction();
 const probe=session.getDatabase(d.getName()).getCollection("__isolation_probe");
 probe.insertOne({check:true});
-assert.eq(probe.countDocuments({check:true}),1);
+equal(probe.countDocuments({check:true}),1);
 session.abortTransaction();
 session.endSession();
-assert.eq(d.getCollection("__isolation_probe").countDocuments({}),0);
+equal(d.getCollection("__isolation_probe").countDocuments({}),0);
 """)
         print(db, "single readWrite role, transaction rolled back", flush=True)
 
