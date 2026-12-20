@@ -19,3 +19,40 @@ class IsolationTests(TestCase):
         self.assertTrue(i.network_issues(net, None))
         target["NetworkSettings"]["Networks"]["shared"] = {}
         self.assertTrue(i.network_issues(net, target))
+
+
+class LabTests(TestCase):
+    def test_closed_inventory(self):
+        import lab
+        for key in ("tinnten-cron", "assistant-task-worker", "campaign-email-worker", "tinnten-server"):
+            with self.assertRaises(lab.Mismatch):
+                lab.name_for(key)
+        self.assertTrue(all(lab.image_for(k).startswith("sha256:") for k in lab.MEMORY))
+        self.assertEqual(lab.name_for("mongo"), i.MONGO)
+
+    def test_reject_untrusted_network(self):
+        import lab
+        from unittest.mock import patch
+        net = {"Name": lab.NET, "Labels": {lab.LABEL: "mine"}, "Internal": True,
+               "EnableIPv6": False, "Driver": "bridge", "Options": {lab.MODE: "isolated"}, "Containers": {}}
+        with patch.object(lab, "inspect", return_value=net):
+            lab.verify_network({"owner": "mine"})
+            with self.assertRaises(lab.Mismatch):
+                lab.verify_network({"owner": "foreign"})
+            net["Containers"]["peer"] = {"Name": "prod"}
+            with self.assertRaises(lab.Mismatch):
+                lab.verify_network({"owner": "mine"})
+
+    def test_no_old_storage(self):
+        import lab
+        from unittest.mock import patch
+        c = {"Name": "/" + i.MONGO, "Config": {"Labels": {lab.LABEL: "mine"}},
+             "Image": lab.MONGO_IMAGE, "HostConfig": {"Privileged": False, "NetworkMode": lab.NET,
+             "Tmpfs": lab.TMP["mongo"], "RestartPolicy": {"Name": "no"}}, "Mounts": [],
+             "NetworkSettings": {"Networks": {lab.NET: {}}}, "State": {"Running": True}}
+        with patch.object(lab, "inspect", return_value=c):
+            lab.verify_container("mongo", {"owner": "mine"})
+            for kind in ("bind", "volume"):
+                c["Mounts"] = [{"Type": kind}]
+                with self.assertRaises(lab.Mismatch):
+                    lab.verify_container("mongo", {"owner": "mine"})

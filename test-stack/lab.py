@@ -1,0 +1,216 @@
+"""Clean-room test services. No legacy volumes, credentials, or published ports."""
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import time
+
+from isolation import MONGO, DATABASES, network_issues
+from preview import LOCK, PLAN, Mismatch, require
+
+NET = "tinnten-isolated-test-net"
+LABEL = "tinnten.test.owner"
+STATE = Path("/run/tinnten-isolated-test")
+MONGO_IMAGE = "sha256:c20972d6afe30795beeb37beefeabca3a85f51d828cc2b9c21bc14c8bf480661"
+MODE = "com.docker.network.bridge.gateway_mode_ipv4"
+MEMORY = {"mongo": 1536, "redis": 160, "rabbitmq": 640, "postgres": 384, "mailpit": 128,
+          "storage": 512, "elasticsearch": 1536, "keycloak": 1152}
+TMP = {"mongo": {"/data/db": 768, "/data/configdb": 16, "/run/key": 1},
+       "redis": {"/data": 48}, "postgres": {"/var/lib/postgresql/data": 192},
+       "rabbitmq": {"/var/lib/rabbitmq": 128}, "storage": {"/data": 192},
+       "elasticsearch": {"/usr/share/elasticsearch/data": 512}}
+
+
+def call(*args, data=None, env=None, timeout=45):
+    result = subprocess.run(["docker", *args], input=data, capture_output=True, text=True,
+                            env={**os.environ, **(env or {})}, timeout=timeout)
+    require(result.returncode == 0, f"docker {args[0]} failed")
+    return result.stdout.strip()
+
+
+def inspect(kind, name):
+    record, = json.loads(call("inspect", "--type", kind, name))
+    return record
+
+
+def name_for(key):
+    require(key in MEMORY, "service not allowed")
+    return MONGO if key == "mongo" else "tinnten-isolated-test-" + key
+
+
+def image_for(key):
+    return MONGO_IMAGE if key == "mongo" else LOCK["services"][key]["image"]
+
+
+def verify_network(state):
+    net = inspect("network", NET)
+    require(net["Name"] == NET and net["Labels"].get(LABEL) == state["owner"]
+            and net["Driver"] == "bridge" and net["Internal"] and not net["EnableIPv6"]
+            and net["Options"].get(MODE) == "isolated", "unsafe network")
+    allowed = {name_for(k) for k in MEMORY}
+    require(all(c["Name"] in allowed for c in net["Containers"].values()), "unknown peer")
+    return net
+
+
+def verify_container(key, state, running=True):
+    c = inspect("container", name_for(key))
+    host = c["HostConfig"]
+    require(c["Name"] == "/" + name_for(key) and c["Config"]["Labels"].get(LABEL) == state["owner"]
+            and c["Image"] == image_for(key) and not host["Privileged"]
+            and not host.get("PortBindings") and host["NetworkMode"] == NET
+            and set(c["NetworkSettings"]["Networks"]) == {NET}
+            and not host.get("Binds") and all(m["Type"] == "tmpfs" for m in c["Mounts"])
+            and set(host.get("Tmpfs") or {}) == set(TMP.get(key, {}))
+            and host["RestartPolicy"]["Name"] == "no", key + " containment failed")
+    require(not running or c["State"]["Running"], key + " stopped")
+    return c
+
+
+def create(key, state, env, cmd=(), entry=None):
+    verify_network(state)
+    name = name_for(key)
+    args = ["create", "--pull=never", "--name", name, "--hostname", key, "--network", NET,
+            "--network-alias", key, "--label", LABEL + "=" + state["owner"],
+            "--restart=no", "--memory", str(MEMORY[key]) + "m", "--cpus", "1",
+            "--pids-limit", "384", "--security-opt", "no-new-privileges",
+            "--log-opt", "max-size=4m", "--log-opt", "max-file=2"]
+    if key == "keycloak":
+        args.extend(["--network-alias", "auth.tinnten.localhost"])
+    for path, size in TMP.get(key, {}).items():
+        args.extend(["--tmpfs", f"{path}:rw,nosuid,nodev,size={size}m,mode=1777"])
+    for var in env:
+        args.extend(["--env", var])
+    if entry:
+        args.extend(["--entrypoint", entry])
+    cid = call(*args, image_for(key), *cmd, env=env)
+    record = verify_container(key, state, running=False)
+    require(cid == record["Id"] and record["State"]["Status"] == "created", "creation mismatch")
+    call("start", cid)
+    print(key, "started", flush=True)
+
+
+def initialize():
+    require(not STATE.exists(), "lab exists, use check")
+    require(subprocess.check_output(["stat", "-f", "-c", "%T", "/run"]).strip() == b"tmpfs",
+            "private runtime filesystem required")
+    require(not call("network", "ls", "--filter", "name=^" + NET + "$", "-q"), "network exists")
+    for k in MEMORY:
+        require(not call("ps", "-aq", "--filter", "name=^/" + name_for(k) + "$"), k + " already exists")
+        require(inspect("image", image_for(k))["Id"] == image_for(k), k + " image unavailable")
+    available = int(Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0])
+    require(available > 12 * 1024 * 1024, "low memory")
+    os.umask(0o077)
+    STATE.mkdir(mode=0o700)
+    state = {k: secrets.token_hex(24) for k in
+             ["owner", "root", *DATABASES, "redis", "rabbitmq", "postgres", "storage", "keycloak", "client"]}
+    with (STATE / "private.json").open("x") as f:
+        json.dump(state, f)
+    call("network", "create", "--internal", "--driver", "bridge", "--opt", MODE + "=isolated",
+         "--label", LABEL + "=" + state["owner"], NET)
+    create("mongo", state, {}, ("-ec", """
+umask 077
+openssl rand -base64 48 > /run/key/rs
+chown mongodb:mongodb /run/key/rs /data/db /data/configdb
+exec gosu mongodb mongod --bind_ip_all --auth --keyFile /run/key/rs --replSet testRs --wiredTigerCacheSizeGB 0.25
+"""), "bash")
+    return state
+
+
+def mongo(js):
+    # Input only over stdin. Never print shell output, URIs or credentials.
+    output = call("exec", "-i", MONGO, "mongosh", "--quiet", "--nodb", "--file", "/dev/stdin",
+                  data=js + '\nprint("LAB_OK")\n', timeout=60)
+    require(output.endswith("LAB_OK"), "MongoDB verification failed")
+
+
+def bootstrap(state):
+    verify_container("mongo", state)
+    start = 'const a = new Mongo("mongodb://127.0.0.1:27017/?directConnection=true").getDB("admin");\n'
+    setup = start + """
+assert.commandWorked(a.runCommand({replSetInitiate:{_id:"testRs",members:[{_id:0,host:"tinnten-mongodb-public:27017"}]}}));
+assert.soon(()=>a.hello().isWritablePrimary, "primary timeout", 30000);
+a.createUser({user:"labAdmin",pwd:ROOT_PASSWORD,roles:["root"]});
+""".replace("ROOT_PASSWORD", json.dumps(state["root"]))
+    setup += 'a.auth("labAdmin",' + json.dumps(state["root"]) + ');\n'
+    for role, db in DATABASES.items():
+        setup += f'a.getSiblingDB("{db}").createUser({{user:"{role}",pwd:"{state[role]}",roles:["readWrite"]}});\n'
+    mongo(setup)
+
+
+def verify_db(state):
+    net = verify_network(state)
+    target = verify_container("mongo", state)
+    require(not network_issues(net, target), "database network mismatch")
+    for role, db in DATABASES.items():
+        uri = f"mongodb://{role}:{state[role]}@{MONGO}:27017/{db}?authSource={db}&replicaSet=testRs"
+        mongo("const d = new Mongo(" + json.dumps(uri) + ").getDB(" + json.dumps(db) + ");" + """
+const roles = d.runCommand({connectionStatus:1}).authInfo.authenticatedUserRoles;
+assert.eq(roles.length, 1);
+assert.eq(roles[0].role,"readWrite");
+assert.eq(roles[0].db,d.getName());
+assert.eq(d.hello().setName,"testRs");
+const session = d.getMongo().startSession();
+session.startTransaction();
+const probe=session.getDatabase(d.getName()).getCollection("__isolation_probe");
+probe.insertOne({check:true});
+assert.eq(probe.countDocuments({check:true}),1);
+session.abortTransaction();
+session.endSession();
+assert.eq(d.getCollection("__isolation_probe").countDocuments({}),0);
+""")
+        print(db, "single readWrite role, transaction rolled back", flush=True)
+
+
+def core(state):
+    verify_db(state)
+    create("redis", state, {"REDIS_PASSWORD": state["redis"]},
+           ("-ec", 'exec redis-server --requirepass "$REDIS_PASSWORD" --save "" --maxmemory 64mb'), "sh")
+    create("rabbitmq", state, {"RABBITMQ_DEFAULT_USER": "lab", "RABBITMQ_DEFAULT_PASS": state["rabbitmq"],
+                               "RABBITMQ_DEFAULT_VHOST": "test", "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS": "+S 2:2"})
+    create("postgres", state, {"POSTGRES_USER": "lab", "POSTGRES_DB": "keycloak",
+                               "POSTGRES_PASSWORD": state["postgres"]})
+    create("mailpit", state, {})
+    create("storage", state, {"RUSTFS_VOLUMES": "/data", "RUSTFS_ACCESS_KEY": "lab-storage",
+                              "RUSTFS_SECRET_KEY": state["storage"], "RUSTFS_ADDRESS": ":9000"})
+    create("elasticsearch", state, {"discovery.type": "single-node", "xpack.security.enabled": "false",
+                                    "ES_JAVA_OPTS": "-Xms384m -Xmx384m", "ingest.geoip.downloader.enabled": "false"})
+    create("keycloak", state, {"KEYCLOAK_ADMIN": "lab", "KEYCLOAK_ADMIN_PASSWORD": state["keycloak"],
+                               "KC_DB": "postgres", "KC_DB_URL": "jdbc:postgresql://postgres:5432/keycloak",
+                               "KC_DB_USERNAME": "lab", "KC_DB_PASSWORD": state["postgres"],
+                               "KC_HOSTNAME_URL": PLAN["issuer"].split("/realms/")[0],
+                               "KC_HOSTNAME_STRICT_HTTPS": "false", "KC_HTTP_PORT": "18080",
+                               "JAVA_OPTS_APPEND": "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"},
+           ("start-dev",))
+
+
+def load():
+    require(STATE.stat().st_uid == 0 and STATE.stat().st_mode & 0o077 == 0 and
+            not STATE.is_symlink(), "invalid runtime directory")
+    return json.loads((STATE / "private.json").read_text())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("init", "core", "check"))
+    action = parser.parse_args().action
+    try:
+        if action == "init":
+            current = initialize()
+            time.sleep(3)
+            bootstrap(current)
+            verify_db(current)
+        elif action == "core":
+            core(load())
+        else:
+            current = load()
+            verify_db(current)
+            for key in MEMORY:
+                verify_container(key, current)
+            print("All core containers running on isolated network")
+    except Mismatch as exc:
+        sys.exit(str(exc))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        sys.exit("Lab blocked: " + type(exc).__name__)
