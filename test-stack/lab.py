@@ -20,7 +20,10 @@ MODE = "com.docker.network.bridge.gateway_mode_ipv4"
 MEMORY = {"mongo": 1536, "redis": 160, "rabbitmq": 640, "postgres": 384, "mailpit": 128,
           "storage": 512, "elasticsearch": 1536, "keycloak": 1152}
 CORE = tuple(MEMORY)
-MEMORY["tinnten-server"] = 2048
+MEMORY.update({"tinnten-server": 2048, "api": 2048, "tinnten-mpc-control-api": 512,
+               "tinnten-mpc-runtime": 512, "tinnten-mcp-web": 128})
+ALIASES = {"keycloak": "auth.tinnten.localhost", "tinnten-mpc-control-api": "control-api",
+           "tinnten-mpc-runtime": "mcp-runtime", "tinnten-mcp-web": "mcp-web"}
 TMP = {"mongo": {"/data/db": 768, "/data/configdb": 16, "/run/key": 1},
        "redis": {"/data": 48}, "postgres": {"/var/lib/postgresql/data": 192},
        "rabbitmq": {"/var/lib/rabbitmq": 128}, "storage": {"/data": 192},
@@ -45,6 +48,8 @@ def name_for(key):
 
 
 def image_for(key):
+    if key == "api":
+        key = "tinnten-server"
     return MONGO_IMAGE if key == "mongo" else LOCK["services"][key]["image"]
 
 
@@ -55,8 +60,9 @@ def verify_network(state):
             and net["Options"].get(MODE) == "isolated", "unsafe network")
     allowed = {name_for(k) for k in MEMORY}
     require(all(c["Name"] in allowed for c in net["Containers"].values()), "unknown peer")
-    for cid, peer in net["Containers"].items():
-        record = inspect("container", cid)
+    ids = list(net["Containers"])
+    records = json.loads(call("inspect", "--type", "container", *ids)) if ids else []
+    for record in records:
         require(record["Config"]["Labels"].get(LABEL) == state["owner"] and
                 set(record["NetworkSettings"]["Networks"]) == {NET}, "foreign or bridged peer")
     return net
@@ -84,8 +90,8 @@ def create(key, state, env, cmd=(), entry=None):
             "--restart=no", "--memory", str(MEMORY[key]) + "m", "--cpus", "1",
             "--pids-limit", "384", "--security-opt", "no-new-privileges",
             "--log-opt", "max-size=4m", "--log-opt", "max-file=2"]
-    if key == "keycloak":
-        args.extend(["--network-alias", "auth.tinnten.localhost"])
+    if key in ALIASES:
+        args.extend(["--network-alias", ALIASES[key]])
     for path, size in TMP.get(key, {}).items():
         args.extend(["--tmpfs", f"{path}:rw,nosuid,nodev,size={size}m,mode=1777"])
     for var in env:
@@ -238,7 +244,7 @@ def probe(state):
                            "--cap-drop=ALL", "--read-only", "--memory=256m", "--cpus=0.5",
                            "--entrypoint", "node", image_for("tinnten-server"), "-e", js],
                           input=json.dumps({"admin": state["keycloak"], "client": state["client"],
-                                            "password": derive(state, "test-login")}),
+                                            "reader": derive(state, "reader"), "password": derive(state, "test-login")}),
                           text=True, timeout=60)
     require(proc.returncode == 0, "probe failed")
 

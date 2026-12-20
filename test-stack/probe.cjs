@@ -50,5 +50,33 @@ async function run() {
   assert.equal(claims.iss,issuer);
   assert.equal(claims.preferred_username,"labtest");
   console.log("issuer and synthetic user login OK");
+  const admin = auth + "/admin/realms/";
+  async function ensureUser(realm, username, password, email) {
+    const endpoint = admin + realm + "/users";
+    const find = () => json(endpoint + "?exact=true&username=" + username, {headers});
+    if (!(await find()).length) {
+      await json(endpoint, {method:"POST",headers,body:JSON.stringify({
+        username,enabled:true,firstName:"Lab",lastName:"Synthetic",email,emailVerified:true,
+        credentials:[{type:"password",value:password,temporary:false}]
+      })});
+    }
+    const [u] = await find();
+    assert.equal(u.username,username);
+    return u.id;
+  }
+  await ensureUser("tinnten-realm","testapp",data.password,"lab-app@example.com");
+  const reader = await ensureUser("master","lab-reader",data.reader,"reader@example.invalid");
+  const [realm] = await json(admin + "master/clients?clientId=tinnten-realm-realm",{headers});
+  assert.ok(realm);
+  const role = await json(admin + "master/clients/" + realm.id + "/roles/view-users",{headers});
+  const mappings = admin + "master/users/" + reader + "/role-mappings/clients/" + realm.id;
+  const roles = await json(mappings,{headers});
+  assert.ok(roles.every(r=>r.name==="view-users"));
+  if (!roles.length) {
+    const result = await fetch(mappings,{method:"POST",headers,body:JSON.stringify([role]),redirect:"error"});
+    assert.equal(result.status,204);
+  }
+  await grant("master","admin-cli","lab-reader",data.reader);
+  console.log("test directory reader ready");
 }
 run().catch(e => {console.error("probe failed", e.name, e.code || "", e.message.match(/HTTP status \d+/)?.[0] || "");process.exitCode=1;});

@@ -69,3 +69,16 @@ class LabTests(TestCase):
             self.assertEqual(env[key], "true")
         self.assertEqual(env["SMTP_HOST"], "mailpit")
         self.assertEqual(env["AMAZON_MAIL_HOST"], "mailpit")
+
+    def test_hosted_mcp(self):
+        from mcp import config
+        state = {"client": "fake", "mcp": "fake"}
+        for runtime in (True, False):
+            env = config(state, runtime)
+            self.assertEqual(env["MCP_ENVIRONMENT"], "staging")
+            self.assertTrue(i.check_uri(env["MONGO_URL"], "tinnten-mcp-test"))
+            if runtime:
+                self.assertEqual(env["MCP_AUTH_MODE"], "jwt")
+                self.assertNotIn("KEYCLOAK_CLIENT_SECRET", env)
+            else:
+                self.assertNotIn("TINNTEN_MCP_REGISTRY_TOKEN", env)

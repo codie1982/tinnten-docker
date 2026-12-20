@@ -23,6 +23,9 @@ def settings(s):
         "AWS_EC2_METADATA_DISABLED": "true",
         "KEYCLOAK_BASE_URL": issuer.split("/realms/")[0], "KEYCLOAK_ISSUER": issuer,
         "REALM": "tinnten-realm", "KEYCLOAK_REALM": "tinnten-realm",
+        "ADMIN_CLIENT_ID": "admin-cli", "ADMIN_USERNAME": "lab-reader",
+        "ADMIN_PASSWORD": derive(s, "reader"), "REALM_MASTER": "master",
+        "MCP_RUNTIME_SERVICE_TOKEN": derive(s, "registry"),
         "CLIENT_ID": "test-api", "CLIENT_SECRET": s["client"],
         "MCP_AUTH_ISSUER": issuer, "MCP_AUTH_JWKS_URL": issuer + "/protocol/openid-connect/certs",
         "MCP_SERVER_PUBLIC_HOST": "mcp.example.invalid",
@@ -49,7 +52,7 @@ for file in /app/.env /app/.env.local; do
 done
 exec node server.js
 """)
-    create("tinnten-server", state, settings(state), cmd, "sh")
+    create("api", state, settings(state), cmd, "sh")
 
 
 if __name__ == "__main__":
