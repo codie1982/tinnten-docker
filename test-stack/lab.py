@@ -119,10 +119,22 @@ exec gosu mongodb mongod --bind_ip_all --auth --keyFile /run/key/rs --replSet te
     return state
 
 
-def mongo(js):
+def mongo(state, js):
     # Input only over stdin. Never print shell output, URIs or credentials.
-    output = call("exec", "-i", MONGO, "mongosh", "--quiet", "--nodb", "--file", "/dev/stdin",
-                  data=js + '\nprint("LAB_OK")\n', timeout=60)
+    net = verify_network(state)
+    target = verify_container("mongo", state)
+    require(not network_issues(net, target), "not a dedicated ephemeral instance")
+    result = subprocess.run(["docker", "exec", "-i", target["Id"], "mongosh",
+                             "--quiet", "--nodb", "--file", "/dev/stdin"],
+                            input=js + '\nprint("LAB_OK")\n', capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        for marker in ("not defined", "Authentication failed", "not authorized",
+                       "not a function", "ECONNREFUSED", "not primary", "already exists",
+                       "SyntaxError", "AssertionError", "timed out", "ENOTFOUND"):
+            if marker in result.stderr + result.stdout:
+                raise Mismatch("lab bootstrap failure: " + marker)
+        raise Mismatch("lab database command failed")
+    output = result.stdout.strip()
     require(output.endswith("LAB_OK"), "MongoDB verification failed")
 
 
@@ -130,14 +142,20 @@ def bootstrap(state):
     verify_container("mongo", state)
     start = 'const a = new Mongo("mongodb://127.0.0.1:27017/?directConnection=true").getDB("admin");\n'
     setup = start + """
-assert.commandWorked(a.runCommand({replSetInitiate:{_id:"testRs",members:[{_id:0,host:"tinnten-mongodb-public:27017"}]}}));
-assert.soon(()=>a.hello().isWritablePrimary, "primary timeout", 30000);
-a.createUser({user:"labAdmin",pwd:ROOT_PASSWORD,roles:["root"]});
+const init = a.runCommand({replSetInitiate:{_id:"testRs",members:[{_id:0,host:"tinnten-mongodb-public:27017"}]}});
+if (!init.ok && ![23,13].includes(init.code)) throw Error("replSet unavailable");
+for(let i=0;i<60 && !a.hello().isWritablePrimary;i++) sleep(500);
+const pwd=ROOT_PASSWORD;
+let ok=false;
+try {ok=!!a.auth("labAdmin",pwd).ok;} catch {}
+if (!ok) {
+    a.createUser({user:"labAdmin",pwd,roles:["root"]});
+    a.auth("labAdmin",pwd);
+}
 """.replace("ROOT_PASSWORD", json.dumps(state["root"]))
-    setup += 'a.auth("labAdmin",' + json.dumps(state["root"]) + ');\n'
     for role, db in DATABASES.items():
-        setup += f'a.getSiblingDB("{db}").createUser({{user:"{role}",pwd:"{state[role]}",roles:["readWrite"]}});\n'
-    mongo(setup)
+        setup += f'if(!a.getSiblingDB("{db}").getUser("{role}")) a.getSiblingDB("{db}").createUser({{user:"{role}",pwd:"{state[role]}",roles:["readWrite"]}});\n'
+    mongo(state, setup)
 
 
 def verify_db(state):
@@ -146,7 +164,7 @@ def verify_db(state):
     require(not network_issues(net, target), "database network mismatch")
     for role, db in DATABASES.items():
         uri = f"mongodb://{role}:{state[role]}@{MONGO}:27017/{db}?authSource={db}&replicaSet=testRs"
-        mongo("const d = new Mongo(" + json.dumps(uri) + ").getDB(" + json.dumps(db) + ");" + """
+        mongo(state, "const d = new Mongo(" + json.dumps(uri) + ").getDB(" + json.dumps(db) + ");" + """
 const roles = d.runCommand({connectionStatus:1}).authInfo.authenticatedUserRoles;
 assert.eq(roles.length, 1);
 assert.eq(roles[0].role,"readWrite");
@@ -194,12 +212,16 @@ def load():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("init", "core", "check"))
+    parser.add_argument("action", choices=("init", "resume", "core", "check"))
     action = parser.parse_args().action
     try:
         if action == "init":
             current = initialize()
             time.sleep(3)
+            bootstrap(current)
+            verify_db(current)
+        elif action == "resume":
+            current = load()
             bootstrap(current)
             verify_db(current)
         elif action == "core":
