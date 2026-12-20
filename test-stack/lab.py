@@ -68,7 +68,12 @@ def verify_network(state):
     require(all(c["Name"] in allowed for c in net["Containers"].values()), "unknown peer")
     ids = list(net["Containers"])
     records = json.loads(call("inspect", "--type", "container", *ids)) if ids else []
+    by_name = {"/" + name_for(k): k for k in MEMORY}
     for record in records:
+        key = by_name.get(record["Name"])
+        require(key and record["Image"] == image_for(key) and not record["HostConfig"]["Privileged"]
+                and not record["HostConfig"].get("PortBindings") and not record["HostConfig"].get("Binds")
+                and all(m["Type"] == "tmpfs" for m in record["Mounts"]), "unexpected peer configuration")
         require(record["Config"]["Labels"].get(LABEL) == state["owner"] and
                 set(record["NetworkSettings"]["Networks"]) == {NET}, "foreign or bridged peer")
     return net
@@ -262,7 +267,10 @@ def probe(state):
 def load():
     require(STATE.stat().st_uid == 0 and STATE.stat().st_mode & 0o077 == 0 and
             not STATE.is_symlink(), "invalid runtime directory")
-    return json.loads((STATE / "private.json").read_text())
+    private = STATE / "private.json"
+    require(not private.is_symlink() and private.is_file() and private.stat().st_uid == 0 and
+            private.stat().st_mode & 0o077 == 0, "unsafe state file")
+    return json.loads(private.read_text())
 
 
 if __name__ == "__main__":
