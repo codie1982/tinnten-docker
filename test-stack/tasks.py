@@ -34,7 +34,7 @@ def run():
         def create(image, alias, memory, *args, env=None):
             cid = call("create", "--pull=never", "--network", name, "--network-alias", alias,
                        "--label", "tinnten.task.fixture=" + name, "--memory", str(memory) + "m",
-                       "--memory-swap", str(memory) + "m", "--cpus=1", "--pids-limit=256",
+                       "--memory-swap", str(memory) + "m", "--cpus=2" if alias == "auth.tinnten.localhost" else "--cpus=1", "--pids-limit=256",
                        *(arg for key in (env or {}) for arg in ("--env", key)),
                        *args[:args.index("--")], image, *args[args.index("--")+1:], env=env)
             cleanup.callback(call, "rm", "-fv", cid)
@@ -82,7 +82,7 @@ exec gosu mongodb mongod --bind_ip_all --auth --keyFile /run/key/rs --replSet ta
                "MONGO_URI": f"mongodb://api:{api_pwd}@{MONGO}:27017/tinnten-test?replicaSet=taskFixture",
                "TASK_CRON_URI": f"mongodb://cron:{cron_pwd}@{MONGO}:27017/tinnten-cron-test?replicaSet=taskFixture"}
         app = create(image_for("api"), "task-test", 2048, "--cap-drop=ALL", "--entrypoint", "sh",
-                     "--", "-ec", "mkdir /work; ln -s /app/node_modules /work/node_modules; exec sleep 300", env=env)
+                     "--", "-ec", "mkdir /work; ln -s /app/node_modules /work/node_modules; exec sleep 480", env=env)
         call("start", app)
         time.sleep(3)
         call("exec", app, "mkdir", "-p", "/work/cron/node_modules")
@@ -105,14 +105,17 @@ print("USERS_READY");
         require("USERS_READY" in out, "fixture roles missing")
         require(set(inspect("network", net)["Containers"]) == {app, mongo, auth, redis}, "foreign fixture peer")
         print("PASS private network, separate replica and database users", flush=True)
-        for _ in range(60):
+        for attempt in range(180):
             ready = call("exec", app, "node", "-e",
-                         'fetch("' + PLAN["issuer"] + '/.well-known/openid-configuration").then(r=>console.log(r.status)).catch(()=>{})')
+                         'fetch("' + PLAN["issuer"] + '/.well-known/openid-configuration").then(r=>console.log(r.status)).catch(e=>console.log(e.cause?.code || "offline"))')
             if ready == "200":
                 break
+            if attempt % 20 == 0:
+                print("Waiting for temporary Keycloak", attempt, ready, flush=True)
             require(inspect("container", auth)["State"]["Running"], "temporary auth exited")
             time.sleep(1)
         require(ready == "200", "temporary issuer offline")
+        print("PASS temporary issuer discovery", flush=True)
         for directory, args in [("cron", ["--test", "tests/managedAssistantTasks.test.js"]),
                                 ("server", ["tests/integration/assistant-tasks/scheduledChain.remote.mjs"])]:
             result = subprocess.run(["docker", "exec", "-w", "/work/" + directory, app, "node", *args],
@@ -121,7 +124,7 @@ print("USERS_READY");
                 if line.startswith(("PASS ", "# tests ", "# pass ", "# fail ", "# skipped ", "not ok ")):
                     print(line[:180], flush=True)
             if result.returncode:
-                for line in result.stderr.splitlines()[-32:]:
+                for line in result.stderr.splitlines()[-40:]:
                     if not any(s in line for s in (client, api_pwd, cron_pwd, "Bearer ", "access_token", "eyJ")):
                         print(line[:200])
                 raise SystemExit("task suite failed")
