@@ -46,18 +46,12 @@ def run():
 
         client, api_pwd, cron_pwd = (secrets.token_hex(32) for _ in range(3))
         host = PLAN["issuer"].split("/realms/")[0]
-        auth = create(image_for("keycloak"), "auth.tinnten.localhost", 1100, "--", "start-dev", "--import-realm",
-                      env={"KC_HOSTNAME_URL": host, "KC_HOSTNAME_STRICT_HTTPS": "false", "KC_HTTP_PORT": "18080",
+        admin = secrets.token_hex(32)
+        auth = create(image_for("keycloak"), "auth.tinnten.localhost", 1152, "--", "start-dev",
+                      env={"KEYCLOAK_ADMIN": "fixture", "KEYCLOAK_ADMIN_PASSWORD": admin, "KC_DB": "dev-mem",
+                           "KC_HOSTNAME_URL": host, "KC_HOSTNAME_STRICT_HTTPS": "false", "KC_HTTP_PORT": "18080",
                            "JAVA_OPTS_APPEND": "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"})
         tmp = Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
-        (tmp / "import").mkdir()
-        realm = tmp / "import" / "tinnten-realm-realm.json"
-        realm.write_text(json.dumps({"realm": "tinnten-realm", "enabled": True, "sslRequired": "none",
-                                    "clients": [{"clientId": "task-fixture", "secret": client, "enabled": True,
-                                                 "publicClient": False, "standardFlowEnabled": False,
-                                                 "serviceAccountsEnabled": True}]}))
-        realm.chmod(0o644)
-        call("cp", str(realm.parent), auth + ":/opt/keycloak/data/")
         call("start", auth)
         mongo = create(MONGO_IMAGE, MONGO, 1200, "--tmpfs=/data/db:size=512m", "--tmpfs=/data/configdb:size=16m",
                        "--tmpfs=/run/key:size=1m", "--entrypoint", "bash", "--", "-ec", """
@@ -107,15 +101,35 @@ print("USERS_READY");
         print("PASS private network, separate replica and database users", flush=True)
         for attempt in range(180):
             ready = call("exec", app, "node", "-e",
-                         'fetch("' + PLAN["issuer"] + '/.well-known/openid-configuration").then(r=>console.log(r.status)).catch(e=>console.log(e.cause?.code || "offline"))')
+                         'fetch("' + host + '/realms/master/.well-known/openid-configuration").then(r=>console.log(r.status)).catch(e=>console.log(e.cause?.code || "offline"))')
             if ready == "200":
                 break
             if attempt % 20 == 0:
                 print("Waiting for temporary Keycloak", attempt, ready, flush=True)
-            require(inspect("container", auth)["State"]["Running"], "temporary auth exited")
+            if not inspect("container", auth)["State"]["Running"]:
+                for line in call("logs", "--tail", "50", auth).splitlines():
+                    if "ERROR" in line and admin not in line:
+                        print(line[:200])
+                raise SystemExit("temporary auth exited")
             time.sleep(1)
         require(ready == "200", "temporary issuer offline")
-        print("PASS temporary issuer discovery", flush=True)
+        call("exec", "-i", app, "node", "-e", """
+const base = process.env.KEYCLOAK_BASE_URL;
+(async () => {
+  const login = await fetch(base + "/realms/master/protocol/openid-connect/token", {
+    method: "POST", body: new URLSearchParams({grant_type:"password",client_id:"admin-cli",
+      username:"fixture",password:require("fs").readFileSync(0, "utf8")})});
+  if(!login.ok) process.exit(1);
+  const token = (await login.json()).access_token;
+  const created = await fetch(base + "/admin/realms", {method:"POST",
+    headers:{Authorization:"Bearer " + token, "Content-Type":"application/json"},
+    body:JSON.stringify({realm:"tinnten-realm",enabled:true,sslRequired:"none",
+      clients:[{clientId:"task-fixture",secret:process.env.SERVICES_CLIENT_SECRET,enabled:true,
+        publicClient:false,standardFlowEnabled:false,serviceAccountsEnabled:true}]})});
+  if(created.status !== 201) process.exit(2);
+})();
+""", data=admin)
+        print("PASS temporary Keycloak realm created", flush=True)
         for directory, args in [("cron", ["--test", "tests/managedAssistantTasks.test.js"]),
                                 ("server", ["tests/integration/assistant-tasks/scheduledChain.remote.mjs"])]:
             result = subprocess.run(["docker", "exec", "-w", "/work/" + directory, app, "node", *args],
