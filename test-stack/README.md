@@ -141,3 +141,65 @@ kampanyalar ve kodlama kapalı kalır. Kullanıcı bağlamı ve model yanıtı
 test verisinden gelir. Servis kimliği, HTTP teslimi ve sonuç bildirimi
 gerçek servis kodunu kullanır. Normal API ve sohbet tüketicilerinin görev
 ayarları değişmez. Başarı ve hata yolları yalnız bu çalıştırmanın kaynaklarını kaldırır.
+
+## Faz 1.7 · Yeniden kurulum, kapasite ve geri dönüş
+
+Bu prova yalnız izole test sunucusundaki önceden doğrulanmış imajlarla çalışır.
+Çalışan ortamın 15 konteyneri başlangıçta ve sonda kimlik, imaj ve başlangıç
+zamanı üzerinden karşılaştırılır. Bu ortamda yeni oturum açılmaz.
+API, yetkisiz istek, WebSocket, test issuer, Mailpit ve MCP sağlık uçları okunur.
+
+### Aynı sürümü tekrar çalıştırma
+
+Aşağıdaki arşivleri temiz bir dizinde, güvenilen Git depolarından üretin.
+`DOCKER` için daha önce başarılı olan rapordaki tam commit kimliğini seçin.
+`REPOS` üç deponun üst dizinidir. Arşiv üretimi herhangi bir servis başlatmaz.
+
+```bash
+set -euo pipefail
+SERVER=a92bec924712ae5a6f646db742601225b4cb9985
+CRON=af13981208b50c0eb0e3982fe2478af9979aef58
+printf '%s\n' "$SERVER" "$CRON" "$DOCKER" > versions
+git -C "$REPOS/tinnten-server" archive --prefix=server/ "$SERVER" src contracts workflow-engine/src workflow-engine/package.json package.json tests/integration/assistant-tasks > server.tar
+git -C "$REPOS/tinnten-cron" archive --prefix=cron/ "$CRON" config controller helpers middleware models services workers tests package.json > cron.tar
+git -C "$REPOS/tinnten-docker" archive "$DOCKER" test-stack > docker.tar
+git -C "$REPOS/tinnten-docker" show "$DOCKER:test-stack/replay-archives.sh" > replay-archives.sh
+```
+
+Bu beş dosyayı yalnız sunucudaki özel, boş bir geçici dizine aktarın.
+`versions` kaydını GitHub commit kimlikleriyle karşılaştırın. Arşiv başlıkları
+kimlik uyuşmazlığını yakalar, dosya imzası sağlamaz. Aşağıdaki komutu o dizinde
+çalıştırın. Çıkışta geçici çıkarma dizini temizlenir. Kaynak arşivleri işlem
+sonrasında güvenli şekilde kaldırın ve ölçüm çıktısını arşivlerden ayrı saklayın.
+
+```bash
+set -o pipefail
+bash replay-archives.sh all | tee replay.log
+```
+
+- `application` yeni bir iç ağ ve geçici veri servisleri kurar. Yedi uygulama
+  konteynerini sırayla yeniden başlatır. Aynı oturum, erişim sınırı, görev
+  ve cron kayıtları, kuyruklar ve ayarlar tekrar kontrol edilir.
+- Geri dönüş provasında yalnız geçici MCP Runtime durur. Aynı imajın yanlış
+  portta hazır olan adayı reddedilir. Saklanan ilk konteyner aynı ayarlarla
+  başlatılır. Diğer servislerin başlangıç zamanlarının değişmemesi gerekir.
+- `flows` ağsız MCP testlerini ve ayrı geçici ağdaki V20 görev zincirini çalıştırır.
+  `all` iki grubu sırayla çalıştırır. Genel cron, harici model, gerçek sağlayıcı
+  ve kodlama servisi kullanılmaz.
+
+### Kapasite ve sınırlar
+
+Her aşama, tüm sunucunun o zaman aralığındaki ortalama CPU ve G/Ç bekleme
+oranını, swap giriş ve çıkış toplamını ve aşama sonundaki RAM, swap ve disk
+durumunu raporlar. Bu ölçümler tek bir servisin tüketimini göstermez.
+Prova için seçilen koruma eşikleri başlangıçta 12 GiB kullanılabilir RAM,
+sonraki aşamalarda 6 GiB RAM ve Docker diskinde 10 GiB boş alandır.
+Aşama sonunda CPU %95, G/Ç bekleme %20 veya swap yazımı 8 MiB/sn düzeyine
+ulaşırsa yeni gruba geçilmez. Başarısızlıkta yalnız o koşunun geçici
+kaynakları temizlenir. Kaynak kimliği veya sahipliği değişmişse otomatik
+silme yapılmaz. Mevcut veri servisleri, kalıcı diskler ve eski Compose
+projesi hiçbir aşamada geri dönüş hedefi değildir.
+
+Oturum ve kayıt kontrolü uygulama yeniden başlatmalarını kapsar.
+Veri sunucusunun kapanması, kalıcı yedekten kurtarma ve gerçek dış
+sağlayıcı kabulü bu testin kapsamı dışındadır.
