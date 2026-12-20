@@ -100,8 +100,8 @@ def compare(name, model, container, image):
     deps = set(service.get("depends_on", {}))
     label = cfg["Labels"].get("com.docker.compose.depends_on", "")
     recorded = {item.split(":")[0] for item in label.split(",") if item}
-    require(deps <= set(GROUPS["core"]), "unexpected dependency")
-    # The API was previously created with --no-deps. Keep its declared requirements.
+    require(deps == set(PLAN["dependencies"].get(name, [])), "unexpected dependency")
+    # The recorded API label is empty. Keep its declared requirements.
     require(recorded == deps or (name == API and not recorded), "dependency drift")
     require(not any(service.get(k) for k in ("secrets", "configs", "privileged",
                 "devices", "build", "volumes_from", "use_api_socket")), "unexpected access")
@@ -162,7 +162,7 @@ def resolve(names):
                      *(f"{PROJECT}-{n}-1" for n in names))
     by_files = {}
     counts = {}
-    for name, record in zip(names, records):
+    for name, record in zip(names, records, strict=True):
         files = layers(name, record)
         counts[name] = len(files)
         by_files.setdefault(files, []).append(name)
@@ -173,7 +173,7 @@ def resolve(names):
         models.update(dict.fromkeys(selected, model))
     tags = sorted({models[n]["services"][n]["image"] for n in names})
     images = dict(zip(tags, docker("image", "inspect", *tags), strict=True))
-    for name, record in zip(names, records):
+    for name, record in zip(names, records, strict=True):
         model = models[name]
         service = model["services"][name]
         image = images[service["image"]]
@@ -211,11 +211,20 @@ def assemble(groups, models):
             "networks": {"test": {"external": True, "name": NETWORK}}}
 
 
-def preview(groups):
+def selection(groups):
+    """Inspect the original cron definition but never schedule its dependencies."""
+
     names = {name for g in groups for name in GROUPS[g] if name in LOCK["services"]}
-    if {"api", "mcp"} & set(groups):
-        names.update(GROUPS["core"])
-    models = resolve(sorted(names))
+    pending = list(names - PLAN["deferred"].keys())
+    while pending:
+        deps = set(PLAN["dependencies"].get(pending.pop(), [])) - names
+        pending.extend(deps)
+        names.update(deps)
+    return sorted(names)
+
+
+def preview(groups):
+    models = resolve(selection(groups))
     stack = assemble(groups, models)
     if not stack["services"]:
         print("No eligible services")
@@ -233,6 +242,7 @@ def preview(groups):
     if TURN in stack["services"]:
         print(TURN, "derived from Outbox, entry point not executed")
     print("Preview only. MongoDB, outbound access and pending jobs still require isolation.")
+    return stack
 
 
 if __name__ == "__main__":

@@ -101,3 +101,29 @@ class PreviewTests(TestCase):
     def test_unset_inspect_env(self):
         self.assertEqual(p.environment(["UNSET", "EMPTY=", "URL=a=b"]),
                          {"UNSET": None, "EMPTY": "", "URL": "a=b"})
+
+    def test_scoped_selection(self):
+        self.assertEqual(set(p.selection(["api"])), {p.API, "keycloak", "postgres", "redis", "rabbitmq"})
+        self.assertEqual(p.selection(["v20-tasks"]), ["tinnten-cron"])
+        self.assertEqual(set(p.selection(["v20-chat"])), {p.MEMORY, p.OUTBOX})
+        self.assertEqual(set(p.selection(p.GROUPS)), set(p.LOCK["services"]))
+
+    def test_image_port_and_secret_drift(self):
+        name = "redis"
+        image_id = p.LOCK["services"][name]["image"]
+        model = {"networks": {"test": {"name": p.NETWORK}},
+                 "services": {name: {"image": "test", "networks": {"test": {}},
+                                     "environment": {"PASSWORD": "fake"}}}}
+        image = {"Id": image_id, "Config": {}}
+        record = {"Config": {"Image": "test", "Labels": {}, "Env": ["PASSWORD=fake"]},
+                  "NetworkSettings": {"Networks": {p.NETWORK: {}}},
+                  "HostConfig": {"PortBindings": {}}, "Mounts": [], "Image": image_id}
+        self.assertEqual(p.compare(name, model, record, image), (0, False))
+        with self.assertRaisesRegex(p.Mismatch, "image drift"):
+            p.compare(name, model, record, {**image, "Id": "other"})
+        with self.assertRaisesRegex(p.Mismatch, "port drift"):
+            p.compare(name, model, {**record, "HostConfig": {"PortBindings": {
+                "123/tcp": [{"HostIp": "0.0.0.0", "HostPort": "123"}]}}}, image)
+        record["Config"]["Env"] = ["PASSWORD=other"]
+        with self.assertRaisesRegex(p.Mismatch, "environment drift"):
+            p.compare(name, model, record, image)

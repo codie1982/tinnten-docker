@@ -8,6 +8,14 @@
     "v20-tasks": ["assistant-task-worker", "tinnten-cron"],
     "mcp": ["tinnten-mpc-control-api", "tinnten-mpc-runtime", "tinnten-mcp-web"]
   },
+  "dependencies": {
+    "keycloak": ["postgres"],
+    "tinnten-server": ["keycloak", "rabbitmq", "redis"],
+    "tinnten-mpc-control-api": ["keycloak", "rabbitmq", "redis"],
+    "tinnten-mpc-runtime": ["keycloak", "rabbitmq", "redis"],
+    "tinnten-mcp-web": ["keycloak", "rabbitmq", "redis"],
+    "tinnten-cron": ["keycloak", "rabbitmq", "redis"]
+  },
   "deferred": {
     "assistant-task-worker": "Isolate pending tasks before enabling the worker",
     "tinnten-cron": "Require a scheduler restricted to test jobs"
