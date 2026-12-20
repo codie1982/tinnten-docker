@@ -125,10 +125,26 @@ def ready_core(s):
     time.sleep(5)
 
 
+def confirm_stop(state):
+    require(state["Status"] == "exited" and not state["OOMKilled"] and state["ExitCode"] in (0, 143),
+            "abnormal application exit " + str(state["ExitCode"]))
+
+
+def stop_application(s, key):
+    prior = owned(s, key)
+    cid = prior["Id"]
+    call("stop", "-t", "20", cid)
+    stopped = inspect("container", cid)
+    require(stopped["Config"] == prior["Config"] and stopped["Image"] == prior["Image"],
+            "application changed during stop")
+    confirm_stop(stopped["State"])
+    event("stop", service=key, code=stopped["State"]["ExitCode"], oom=False)
+    return prior
+
+
 def restart(s, key):
-    previous = owned(s, key)
-    cid = previous["Id"]
-    call("restart", "-t", "15", cid)
+    previous = stop_application(s, key)
+    call("start", previous["Id"])
     current = owned(s, key)
     require(current["State"]["StartedAt"] != previous["State"]["StartedAt"]
             and current["Config"] == previous["Config"], "restart did not preserve configuration")
@@ -136,10 +152,9 @@ def restart(s, key):
 
 def rollback(s):
     # Deliberate port regression, same pinned image. Keep the old container intact.
-    old = owned(s, RUNTIME)
+    old = stop_application(s, RUNTIME)
     old_id = old["Id"]
     env = {**mcp.config(s, True), "PORT": "3901"}
-    call("stop", "-t", "15", old_id)
     try:
         candidate = call("create", "--pull=never", "--network", lab.network_for(s),
                          "--label", lab.LABEL + "=" + s["owner"], "--network-alias", "mcp-runtime",

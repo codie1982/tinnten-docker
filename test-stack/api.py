@@ -1,5 +1,5 @@
 """Create only the isolated API. Never restart/reconfigure another container."""
-from lab import (PLAN, DATABASES, MONGO, Mismatch, create, derive, load, probe, require,
+from lab import (Rehearsal, PLAN, DATABASES, MONGO, Mismatch, create, derive, load, probe, require,
                  verify_container, verify_network)
 from isolation import check_uri
 
@@ -36,6 +36,9 @@ def settings(s):
         "DISABLE_STORAGE_QUOTA_RECONCILER": "true", "DISABLE_RESOURCE_QUOTA_RECONCILER": "true",
         "DISABLE_TEAM_MEMBERSHIP_RECONCILER": "true",
     }
+    if isinstance(s, Rehearsal):
+        # No research provider or job recovery in this offline fixture.
+        env.update(RESEARCH_ASYNC_EXECUTION_ENABLED="false", RESEARCH_EXECUTION_RECOVERY_ENABLED="false")
     for k in ("SESSION_SECRET", "SESSION_SECRET_KEY", "JWT_SECRET_AUTH_TOKEN",
               "JWT_SECRET", "JWT_PASSWORD_RESET_SECRET", "JWT_RESET_SECRET", "EMBED_SESSION_SECRET"):
         env[k] = derive(s, k)

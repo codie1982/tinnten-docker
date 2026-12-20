@@ -129,6 +129,9 @@ def create(key, state, env, cmd=(), entry=None):
             "--log-opt", "max-size=4m", "--log-opt", "max-file=2"]
     if isinstance(state, Rehearsal):
         args.extend(["--memory-swap", str(MEMORY[key]) + "m"])
+        if key == "api" or key in PLAN["groups"]["v20-chat"]:
+            # Node must not be the PID 1 signal target in the disposable stack.
+            args.append("--init")
         if key == "mongo":
             args.extend(["--network-alias", MONGO])
     if key in ALIASES:

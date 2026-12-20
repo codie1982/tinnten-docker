@@ -178,7 +178,10 @@ bash replay-archives.sh all | tee replay.log
 ```
 
 - `application` yeni bir iç ağ ve geçici veri servisleri kurar. Yedi uygulama
-  konteynerini sırayla yeniden başlatır. Aynı oturum, erişim sınırı, görev
+  konteynerini sırayla durdurup başlatır. Geçici API ve V20 tüketicileri
+  Docker init ile çalışır. Bu profilde araştırma işleri ve kurtarma taraması
+  kapalıdır. Her duruşta çıkış kodu 0 veya 143 olmalıdır. Bellek nedeniyle
+  sonlandırma veya 137 kodu provayı durdurur. Aynı oturum, erişim sınırı, görev
   ve cron kayıtları, kuyruklar ve ayarlar tekrar kontrol edilir.
 - Geri dönüş provasında yalnız geçici MCP Runtime durur. Aynı imajın yanlış
   portta hazır olan adayı reddedilir. Saklanan ilk konteyner aynı ayarlarla

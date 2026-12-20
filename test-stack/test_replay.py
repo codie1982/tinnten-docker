@@ -49,3 +49,18 @@ class RehearsalTests(TestCase):
             capacity.headroom(b, 12)
         with self.assertRaises(lab.Mismatch):
             capacity.headroom({**b, "free": 0})
+
+    def test_abnormal_stop_blocks_restart(self):
+        for code, oom in [(137, False), (1, False), (0, True)]:
+            with self.assertRaises(lab.Mismatch):
+                replay.confirm_stop(dict(Status="exited", ExitCode=code, OOMKilled=oom))
+        for code in (0, 143):
+            replay.confirm_stop(dict(Status="exited", ExitCode=code, OOMKilled=False))
+
+    def test_research_disabled_only_for_disposable_stack(self):
+        import api
+        s = lab.Rehearsal()
+        self.assertNotIn("RESEARCH_ASYNC_EXECUTION_ENABLED", api.settings(dict(s)))
+        for env in [api.settings(s), replay.chat.worker_settings(s, "conversation-v20-turn-worker")]:
+            self.assertEqual(env["RESEARCH_ASYNC_EXECUTION_ENABLED"], "false")
+            self.assertEqual(env["RESEARCH_EXECUTION_RECOVERY_ENABLED"], "false")
