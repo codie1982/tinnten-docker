@@ -1,0 +1,59 @@
+# Standalone overlay: docker compose -p tinnten-mail -f docker-compose.mail.yml up -d --build
+# Existing Tinten services/queues are not recreated by this project.
+x-mail: &mail
+  image: tinnten-mail:0.1.0
+  build:
+    context: ./tinnten-mail
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 192m
+  cpus: 0.50
+  environment:
+    MAIL_CONFIG_FILE: /run/secrets/mail.json
+  logging:
+    driver: json-file
+    options: {max-size: '10m', max-file: '3'}
+  networks: [mail, legacy-db]
+services:
+  mail-api:
+    <<: *mail
+    volumes: ['./mail-secrets/production.json:/run/secrets/mail.json:ro']
+    ports: ['127.0.0.1:15030:3080']
+    healthcheck:
+      test: ['CMD', 'node', '-e', 'fetch("http://127.0.0.1:3080/healthz").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  mail-worker:
+    <<: *mail
+    command: ['node', 'src/worker.js']
+    volumes: ['./mail-secrets/production.json:/run/secrets/mail.json:ro']
+  mail-api-test:
+    <<: *mail
+    profiles: [test]
+    volumes: ['./mail-secrets/test.json:/run/secrets/mail.json:ro']
+    ports: ['127.0.0.1:15031:3080']
+    networks: [mail-test, legacy-db, test-infra]
+  mail-worker-test:
+    <<: *mail
+    profiles: [test]
+    command: ['node', 'src/worker.js']
+    volumes: ['./mail-secrets/test.json:/run/secrets/mail.json:ro']
+    networks: [mail-test, legacy-db, test-infra]
+  mail-import:
+    <<: *mail
+    profiles: [migration]
+    restart: 'no'
+    command: ['node','scripts/import-legacy.js']
+    volumes:
+      - './mail-secrets/migration.json:/run/secrets/mail.json:ro'
+      - './backups/mail-extraction:/backups'
+networks:
+  mail: {}
+  mail-test: {}
+  legacy-db: {external: true, name: tinnten_tinnten-net}
+  test-infra: {external: true, name: tinnten-test-net}
