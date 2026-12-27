@@ -142,7 +142,6 @@ services:
       tinnten-mcp-registry:
         aliases:
           - tinnten-server-mcp-registry
-      sites-net:
 
   # Tinnten hosted MCP control plane. Builder kimliği Keycloak'tan, server
   # firma üyeliği ve mcp:server.access:read kararı tinnten-server'dan alınır.
@@ -1152,11 +1151,6 @@ networks:
   tinnten-net:
     driver: bridge
   n8n-net:
-    driver: bridge
-  # Kiraci site container'lari. Bilincli olarak `internal` DEGIL:
-  # izolasyon, Mongo/Redis/ES'in bu agda OLMAMASINDAN gelir.
-  sites-net:
-    name: sites-net
     driver: bridge
   tinnten-ai-net:
     driver: bridge
