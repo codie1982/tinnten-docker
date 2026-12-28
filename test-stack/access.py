@@ -14,7 +14,8 @@ TARGETS = {
 }
 FORWARD = """
 const socket=require("node:net").connect(Number(process.argv[2]),process.argv[1]);
-socket.setTimeout(120000,()=>socket.destroy());
+// The isolated model can take the full 360s API turn budget before sending a response.
+socket.setTimeout(Number(process.argv[2]) === 15001 ? 390000 : 120000,()=>socket.destroy());
 socket.on("error",()=>process.exit(1));
 socket.on("close",()=>process.exit());
 process.stdin.pipe(socket).pipe(process.stdout);
